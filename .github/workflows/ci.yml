@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --configuration Release --no-restore
+      - run: dotnet test --configuration Release --no-build
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            rid: linux-x64
+          - runner: ubuntu-24.04-arm
+            rid: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      # Fail instead of skipping when the throwaway Secret Service cannot be reached.
+      ASTRA_REQUIRE_SECRET_SERVICE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Install D-Bus and gnome-keyring for Secret Service integration tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --configuration Release --no-restore
+      - name: Unit and adapter integration tests (isolated session bus + throwaway keyring)
+        run: scripts/with-secret-service.sh dotnet test --configuration Release --no-build
+      - name: Publish self-contained component and offline smoke tool
+        run: scripts/publish.sh ${{ matrix.rid }}
+      - name: Offline process smoke test of the published component
+        run: scripts/with-secret-service.sh scripts/verify-local.sh "" "" "$RUNNER_TEMP/broker-smoke"

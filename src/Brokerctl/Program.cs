@@ -19,7 +19,7 @@ internal static class Cli
       if (args.Length == 0 || args[0] is "help" or "--help")
       {
         Console.WriteLine($"""
-          Astra Credential Broker {ComponentContract.Version} (protocol/storage v1; API revision {ComponentContract.ApiRevision}; bundled adapters: Windows)
+          Astra Credential Broker {ComponentContract.Version} (protocol/storage v1; API revision {ComponentContract.ApiRevision}; bundled adapters: Windows, Linux)
           brokerctl component-info
           brokerctl schema --out <schema.json>
           brokerctl make-manifest --source <complete-publish-directory>
@@ -36,7 +36,9 @@ internal static class Cli
           brokerctl rpc --vault <directory> --client-file <file> --instance <stable-id> [--response-file <private-file>] [--home ...] < request.json
           brokerctl rpc --vault <directory> --admin [--response-file <private-file>] [--home ...] < request.json
           brokerctl uninstall [--home ...] (invoke an external publish copy)
-          Secrets enter via stdin/DPAPI files, never command arguments. See docs/protocol.md.
+          brokerctl systemd-unit --vault <directory> [--home ...]   (Linux: print an optional systemd user unit)
+          Secrets enter via stdin or OS-protected files (Windows DPAPI, Linux Secret Service), never command arguments.
+          See docs/protocol.md and docs/linux.md.
           """);
         return 0;
       }
@@ -107,6 +109,14 @@ internal static class Cli
           Output<object>(command == "restart" ? await manager.EnsureRunning(vault.Root) : new { stopped = true });
           return 0;
         case "supervise": return await Supervise(manager, vault);
+        case "systemd-unit":
+          Protocol.Require(OperatingSystem.IsLinux(), "unsupported-platform");
+          {
+            var installed = manager.ValidateInstallation();
+            Console.Write(SystemdUserUnit.Render(Path.Combine(installed.Directory, manager.Platform.Components.ExecutableName), manager.Home, vault));
+            Console.Error.WriteLine(JsonSerializer.Serialize(new { unit = SystemdUserUnit.Name(vault.VaultId) }, Protocol.Json));
+          }
+          return 0;
         case "serve": return await Serve(manager, vault, options.ContainsKey("supervised"));
         case "grant":
           await using (var client = await manager.Management(vault))
@@ -145,10 +155,31 @@ internal static class Cli
           platform = unavailable.Platform,
           message = unavailable.Message
         }, Protocol.Json));
-      else Console.Error.WriteLine(JsonSerializer.Serialize(new { error = PipeServer.ErrorCode(ex) }, Protocol.Json));
+      else
+      {
+        var code = PipeServer.ErrorCode(ex);
+        Console.Error.WriteLine(Hint(code) is { } hint
+          ? JsonSerializer.Serialize(new { error = code, message = hint }, Protocol.Json)
+          : JsonSerializer.Serialize(new { error = code }, Protocol.Json));
+      }
       return 1;
     }
   }
+
+  // Fixed operator guidance only; never derived from exception text or user input.
+  private static string? Hint(string code) => code switch
+  {
+    "secret-service-unavailable" or "secret-service-no-default-keyring" =>
+      "Linux key protection needs a Secret Service provider (GNOME Keyring, KWallet or KeePassXC) on the D-Bus session bus of a desktop login. Headless/server operation is not supported yet. See docs/linux.md.",
+    "secret-service-locked" or "secret-service-prompt-timeout" =>
+      "The Secret Service keyring is locked and the unlock prompt was dismissed or not answered. Unlock the login keyring and retry.",
+    "secret-service-key-missing" =>
+      "The keyring item that protects this vault's keys is missing (keyring reset or different user). Unlock the vault with its master key via the management 'unlock' RPC.",
+    "insecure-runtime-directory" => "XDG_RUNTIME_DIR must be an absolute directory owned by the current user with mode 0700.",
+    "insecure-directory-permissions" or "insecure-file-permissions" or "owner-mismatch" =>
+      "Broker directories must be owned by the current user and not writable by group/other (private directories: mode 0700).",
+    _ => null,
+  };
 
   private static async Task<int> Serve(ComponentManager manager, VaultRegistration registration, bool supervised)
   {

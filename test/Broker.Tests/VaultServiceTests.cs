@@ -7,7 +7,7 @@ namespace Broker.Tests;
 
 public sealed class VaultServiceTests
 {
-  [WindowsFact]
+  [AdapterFact]
   public void IdleTicksAndManagementDisconnectDoNotWriteCredentialDatabaseOrGrowWal()
   {
     using var f = new Fixture();
@@ -40,7 +40,7 @@ public sealed class VaultServiceTests
     service.Tick();
     Assert.True(service.ExitRequested);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void OversizedEncryptedMigrationCannotPublishAnUnreadableVersion()
   {
     var root = BrokerPlatform.Current.Files.CreatePrivateDirectory(Path.Combine(Path.GetTempPath(), "AstraBrokerSize-" + Crypto.RandomId()));
@@ -75,7 +75,7 @@ public sealed class VaultServiceTests
     Call(service, actor, "prepareClient", request);
     return request;
   }
-  [WindowsFact]
+  [AdapterFact]
   public void PublishRecoversOriginalReceiptAndAllowsRecipientToWriteWhileSourceIsOffline()
   {
     var root = BrokerPlatform.Current.Files.CreatePrivateDirectory(Path.Combine(Path.GetTempPath(), "AstraPublish-" + Crypto.RandomId()));
@@ -122,7 +122,7 @@ public sealed class VaultServiceTests
     }
     finally { Directory.Delete(root, true); }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void PublishedUniqueKeysUseTheSameIndexAsLaterCreates()
   {
     var root = BrokerPlatform.Current.Files.CreatePrivateDirectory(Path.Combine(Path.GetTempPath(), "AstraUniquePublish-" + Crypto.RandomId()));
@@ -142,7 +142,7 @@ public sealed class VaultServiceTests
     }
     finally { Directory.Delete(root, true); }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void GrantUpgradeMatchesTheExactPriorGrantOnceAndPreservesItsToken()
   {
     using var f = new Fixture();
@@ -165,7 +165,7 @@ public sealed class VaultServiceTests
     Call(service, Admin, "updateClientGrant", upgrade with { PreviousScopes = updated.Scopes, Scopes = [.. updated.Scopes, "delete"] });
     Assert.DoesNotContain("delete", service.Grant("old-client")!.Scopes);
   }
-  [WindowsTheory]
+  [AdapterTheory]
   [InlineData("initial-records-written")]
   [InlineData("migration-written")]
   [InlineData("key-saved")]
@@ -185,7 +185,7 @@ public sealed class VaultServiceTests
     }
     finally { Directory.Delete(root, true); }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void PublishedResponseLossPreservesCurrentAndRecoversDeliveryOnlyUntilAcknowledged()
   {
     var root = BrokerPlatform.Current.Files.CreatePrivateDirectory(Path.Combine(Path.GetTempPath(), "AstraBrokerFault-" + Crypto.RandomId()));
@@ -207,7 +207,7 @@ public sealed class VaultServiceTests
     }
     finally { Directory.Delete(root, true); }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void VaultLockRejectsDuplicateWriterAndIncompleteBackupNeverCreatesControlDatabase()
   {
     using var fixture = new Fixture();
@@ -217,7 +217,7 @@ public sealed class VaultServiceTests
     Assert.Equal("control-database-missing", Assert.Throws<BrokerException>(() => Vault.Open(other, fixture.Vault.KeysRoot)).Code);
     Assert.False(File.Exists(Path.Combine(other, "control.db")));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void MissingKeyEntersLockedAndWrongKeyCannotUnlockEmptyVault()
   {
     using var f = new Fixture(empty: true);
@@ -232,7 +232,7 @@ public sealed class VaultServiceTests
     Call(service, Admin, "unlock", new UnlockRequest(Crypto.B64(f.Key)));
     Assert.Equal("READY", service.Status().ServiceStatusValue);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void SharingStateExposesOnlyCurrentPreparedParticipantsAndRequiresImportOrHandoff()
   {
     using var f = new Fixture();
@@ -258,7 +258,7 @@ public sealed class VaultServiceTests
     Assert.Equal("forbidden", Assert.Throws<BrokerException>(() => Call(service, limited, "getSharingState", new { })).Code);
     Assert.ThrowsAny<Exception>(() => Call(service, Fixture.A, "getSharingState", new { unexpected = true }));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void HandoffRequiresTwoPreparedClientsSameWatermarkAndDurableReceipts()
   {
     using var f = new Fixture();
@@ -283,7 +283,7 @@ public sealed class VaultServiceTests
     Assert.Equal(result, Call(service, Fixture.A, "handoff", handoff));
     Assert.Equal("granted", ((BeginResult)Call(service, Fixture.A, "beginUpdate", new BeginUpdate("credential-1", "1", "now"))).Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void ProofChallengeIsBoundToClientAndSingleUse()
   {
     using var f = new Fixture();
@@ -295,7 +295,7 @@ public sealed class VaultServiceTests
     service.Connect(Fixture.B);
     Assert.Throws<BrokerException>(() => Call(service, Fixture.B, "prepareClient", request with { OperationId = "stolen" }));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void RestrictedClientCannotStopGrantUnlockInitializeOrAcquireUnscopedRecords()
   {
     using var f = new Fixture();
@@ -310,7 +310,7 @@ public sealed class VaultServiceTests
     Assert.Throws<BrokerException>(() => Call(service, actor, "getCredential", new IdRequest("credential-1")));
     Assert.Empty(((CredentialPage)Call(service, actor, "listCredentials", new ListCredentials())).Items);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void FourIndependentClientsAndSessionExpiryDoNotStopOthers()
   {
     using var f = new Fixture();
@@ -333,7 +333,7 @@ public sealed class VaultServiceTests
     service.Tick();
     Assert.True(service.ExitRequested);
   }
-  [WindowsFact]
+  [AdapterFact]
   public async Task WatchBroadcastsCommittedRevisionToEveryAuthorizedWaiter()
   {
     using var f = new Fixture();
@@ -350,7 +350,7 @@ public sealed class VaultServiceTests
     foreach (var result in await Task.WhenAll(waitA, waitB))
       Assert.Equal("2", Assert.Single(result.Items).Revision);
   }
-  [WindowsFact]
+  [AdapterFact]
   public async Task NamedPipeMutualAuthenticationAndRpcWorkWithoutProducts()
   {
     using var f = new Fixture();

@@ -9,7 +9,7 @@ namespace Broker.Tests;
 
 public sealed class RecoverySecurityTests
 {
-  [WindowsFact]
+  [AdapterFact]
   public void PhysicalDirectoryIdentitySurvivesRenameAndRejectsFilesOrMissingPaths()
   {
     using var f = new Fixture();
@@ -27,7 +27,7 @@ public sealed class RecoverySecurityTests
     Assert.Equal("directory-identity-unavailable", Assert.Throws<BrokerException>(() => BrokerPlatform.Current.Files.DirectoryIdentity(file)).Code);
   }
 
-  [WindowsFact]
+  [AdapterFact]
   public void MissingPublishedDatabaseNeverCreatesAnEmptyReplacement()
   {
     using var f = new Fixture();
@@ -37,7 +37,7 @@ public sealed class RecoverySecurityTests
     Assert.ThrowsAny<Exception>(() => new CredentialStore(f.Vault, f.Vault.CurrentVersion(), f.Key));
     Assert.False(File.Exists(path));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void RecordRevisionAndAttributionAreAuthenticated()
   {
     using var f = new Fixture();
@@ -172,7 +172,7 @@ public sealed class RecoverySecurityTests
     }
     finally { Directory.Delete(root, true); }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void RestrictedOwnershipCannotBeForgedThroughExtraCreateFields()
   {
     var json = "{\"credentialId\":\"id\",\"operationId\":\"op\",\"contentType\":\"custom\",\"payloadFormatVersion\":1,\"payload\":\"\",\"metadata\":{},\"createdByClientId\":\"forged\"}";

@@ -21,4 +21,25 @@ dotnet format --verify-no-changes --no-restore
 ./scripts/verify-compatibility-upgrade.ps1 -OldPublish 'X:\old-publish' -Publish './artifacts/publish/win-x64'
 ```
 
-产品页面、双向迁移、私有快照和两款 Electron 的联合验收由 AstraConductor 仓库的 `test:credential-sharing-loop` 运行。非 Windows 平台仍需提供用户身份、私有目录和系统密钥保护适配。
+产品页面、双向迁移、私有快照和两款 Electron 的联合验收由 AstraConductor 仓库的 `test:credential-sharing-loop` 运行。
+
+## Linux
+
+2026-12-14，Linux x64（Debian 13，.NET SDK 10.0.303）的自包含组件 `0.3.1` 在隔离的 D-Bus 会话 + 一次性 gnome-keyring 中验证。
+
+| 检查 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| 构建 | 通过，0 警告 | warnings-as-errors，锁定依赖（含 Tmds.DBus.Protocol） |
+| 单元及适配器集成测试 | 148 通过，3 个 Windows DACL 测试跳过（无 Secret Service 时 94 通过、49 个适配器集成测试跳过） | 原 Windows 专用的 vault/存储/服务/兼容性测试改用 Linux 生产适配器运行；新增 POSIX 权限、socket 位置、Secret Service 封装、进程身份、systemd unit 测试 |
+| 自包含进程测试 | 39 通过 | 与 Windows 相同的 Smoke 流程：并发启动、崩溃重启、缺失密钥槽 LOCKED 与解锁、安装中断恢复、CLI 受保护输出、迁址、卸载重装 |
+
+```bash
+sudo apt-get install -y dbus gnome-keyring
+dotnet restore --locked-mode
+dotnet build -c Release --no-restore
+ASTRA_REQUIRE_SECRET_SERVICE=1 scripts/with-secret-service.sh dotnet test -c Release --no-build
+scripts/publish.sh
+scripts/with-secret-service.sh scripts/verify-local.sh
+```
+
+linux-arm64 由 CI 的原生 arm64 runner 执行同样的测试与 Smoke。无头 Linux 与 macOS 仍需提供密钥保护等适配。

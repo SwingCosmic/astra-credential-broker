@@ -1,8 +1,8 @@
-# Windows 本地安装、发现与恢复
+# 本地安装、发现与恢复（Windows；Linux 差异见 linux.md）
 
 控制器从已展开的完整目录安装组件。GitHub Actions 负责生成供下载和验证的发行资产，产品内自动下载仍待接入。安装模式为 **独立隐藏监督进程、按需启动**。
 
-当前完整生产组合和自包含发布架构为 Windows x64；命名管道和组件进程宿主已采用 Windows/Linux/macOS 共享实现，当前缺少的是 Linux/macOS 的用户身份、私有文件系统和密钥保护适配。库、CLI 与状态机使用平台接口；尚未实现的能力在调用时抛出 `PlatformFeatureUnavailableException`。CLI 返回 `platform-feature-unavailable`、具体 feature/platform 和退出码 1，不先做全局 Windows-only 拒绝；help/schema 等中立操作不依赖安装宿主。
+当前完整生产组合和自包含发布架构为 Windows x64 与 Linux x64/arm64（桌面，Secret Service），Linux 的安装与差异见 [linux.md](linux.md)；命名管道和组件进程宿主为 Windows/Linux/macOS 共享实现，macOS 仍缺少用户身份、私有文件系统和密钥保护适配。库、CLI 与状态机使用平台接口；尚未实现的能力在调用时抛出 `PlatformFeatureUnavailableException`。CLI 返回 `platform-feature-unavailable`、具体 feature/platform 和退出码 1，不先做全局 Windows-only 拒绝；help/schema 等中立操作不依赖安装宿主。
 
 发布/验收 PowerShell 脚本明确面向 win-x64 工作流，脚本入口会拒绝其他宿主。从其他 OS 直接执行 win-x64 EXE 时，操作系统/宿主也可能在托管入口前拒绝加载，该情况无法由 CLI 格式化为 JSON。需要目标平台的可运行宿主及实际平台适配，才能交付该平台完整服务。
 
@@ -136,7 +136,7 @@ recover --force 是用户显式管理动作：可终止已验证 PID、进程创
 
 ComponentHostProfile 已提供 Linux（包括 musl RID）与 macOS 的 apphost、原生库、默认 home 和路径策略。Unix 组件复制调用 PrepareCopiedFile 保留普通权限并补 apphost owner execute；PID/创建时间与 EXE 路径核验、工具超时、worker 等待和终止逻辑共用。
 
-本仓库 publish/verify-local 脚本和 Smoke 工具目前仍面向 Windows x64 的完整交付验收。Linux/macOS 可选择共享宿主实现，但用户身份、私有目录与系统密钥保护仍报缺失能力；未执行 Linux/macOS 实机验收，Unix 文件模式集成测试在 Windows 上跳过。
+Linux 使用 `scripts/publish.sh`、`scripts/package-release.sh`、`scripts/verify-local.sh`（与 PowerShell 脚本对应），Smoke 工具按平台使用 `brokerctl`/`.sskey`；Linux x64 已执行实机验收，发布工作流在原生 x64/arm64 runner 上打包 tar.gz 并验收解压副本。macOS 仍报缺失能力，未执行实机验收；Unix 文件模式集成测试在 Windows 上跳过。
 
 ## 8. 用户所选目录与手动备份
 

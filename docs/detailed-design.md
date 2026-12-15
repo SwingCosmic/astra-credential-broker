@@ -24,16 +24,16 @@ OS 用户是本地安全边界。scopes 只约束协议客户端；同用户进�
 
 ### 平台边界与代码组织
 
-所有 C# 项目以 `net10.0` 编译，CA1416 和 warnings-as-errors 保持启用。`Database`、`Vault`、`CredentialStore`、`BrokerService`、`ComponentManager`、协议服务/客户端与 CLI 都没有 Windows 平台标注或 OS 判断。仅 `Platform/Windows/` 中的内部实现类声明 `[SupportedOSPlatform("windows")]`；平台组合选择位于 `BrokerPlatform.SelectCurrent()`；共享 ComponentHost 内只有文件模式等实际需要分支的操作检查 OS，业务层不判断 OS。
+所有 C# 项目以 `net10.0` 编译，CA1416 和 warnings-as-errors 保持启用。`Database`、`Vault`、`CredentialStore`、`BrokerService`、`ComponentManager`、协议服务/客户端与 CLI 都没有 Windows 平台标注或 OS 判断。仅 `Platform/Windows/`、`Platform/Linux/` 中的内部实现类分别声明 `[SupportedOSPlatform("windows")]`/`[SupportedOSPlatform("linux")]`；平台组合选择位于 `BrokerPlatform.SelectCurrent()`；共享 ComponentHost 内只有文件模式等实际需要分支的操作检查 OS，业务层不判断 OS。
 
 `BrokerPlatform` 是不可变的五组能力组合，默认由 `BrokerPlatform.Current` 选择，也可由可信宿主显式传入 `Vault.Open(..., platform: ...)`、`new ComponentManager(..., platform: ...)` 和 `BrokerClient.Connect(..., platform: ...)`。Vault 持有同一组合，BrokerService 及 PipeServer 从该 Vault 使用它；控制器的管理客户端、登记校验、安装、恢复和子进程启动也使用控制器持有的组合。不存在全局可变 provider 切换，不由 RPC、renderer 或用户凭据指定实现。
 
 | 接口 | 能力/关键 API | 当前实现范围 |
 | --- | --- | --- |
-| `IUserIdentity` | `CurrentUserId`，返回不透明的当前用户身份字符串 | `WindowsUserIdentity`，SID |
-| `IPrivateFileSystem` | `CreateDataDirectory`、`CreatePrivateDirectory`、`RestrictCreatedFile`、路径校验 | `WindowsPrivateFileSystem`，读写探测、新建内容 DACL；DirectoryIdentity 仅用于诊断 |
-| `ISecretProtector` | `Protect`、`Unprotect`、`FileExtension` | `WindowsSecretProtector`，DPAPI CurrentUser 与 `.dpapi` 槽后缀 |
-| `ILocalTransport` | `Accept(address, cancellation)`、`Connect(address, cancellation)` 返回调用方拥有的 `Stream` | `Shared/NamedPipeTransport`，Windows/Linux/macOS 共享的字节模式管道，双端 CurrentUserOnly，取消/失败释放未交付句柄 |
+| `IUserIdentity` | `CurrentUserId`，返回不透明的当前用户身份字符串 | `WindowsUserIdentity`，SID；`LinuxUserIdentity`，`uid:<有效 uid>` |
+| `IPrivateFileSystem` | `CreateDataDirectory`、`CreatePrivateDirectory`、`RestrictCreatedFile`、路径校验 | `WindowsPrivateFileSystem`，读写探测、新建内容 DACL；`LinuxPrivateFileSystem`，0700/0600、属主/类型/符号链接/组写校验（statx）；DirectoryIdentity 仅用于诊断 |
+| `ISecretProtector` | `Protect`、`Unprotect`、`FileExtension` | `WindowsSecretProtector`，DPAPI CurrentUser 与 `.dpapi` 槽后缀；`SecretServiceProtector`，Secret Service 中的包装密钥 + AES-256-GCM，`.sskey` 槽后缀（仅桌面，见 [linux.md](linux.md)） |
+| `ILocalTransport` | `Accept(address, cancellation)`、`Connect(address, cancellation)` 返回调用方拥有的 `Stream` | `Shared/NamedPipeTransport`，Windows/Linux/macOS 共享的字节模式管道，双端 CurrentUserOnly，取消/失败释放未交付句柄；Linux 通过 `LinuxPipeLocation` 把 socket 放到 `$XDG_RUNTIME_DIR/astra-credential-broker/` |
 | `IComponentHost` | RID、默认 home、EXE/必需资产、路径比较/文件名策略、当前进程身份、独立启动、worker/tool 运行、存活检查、核验后终止 | `Shared/ComponentHost`，共用进程管理；ComponentHostProfile 提供三个系统的文件/目录/路径策略，启动处分支 |
 
 `Storage/LocalFiles` 封装平台中立的路径检查、原子写入和独占打开；OS 权限边界由 `IPrivateFileSystem` 的平台实现建立，SQLite 包装器使用这些托管机制。新建内部内容的权限及用户目录的读写探测由 `IPrivateFileSystem` 实现；已有内容不逐项验证 ACL，物理身份不参与 vault 授权。协议编解码、双向 HMAC 认证、请求分发、超时、租约和数据库事务均保留在中立层，不迁入平台适配。
@@ -42,7 +42,7 @@ OS 用户是本地安全边界。scopes 只约束协议客户端；同用户进�
 
 NamedPipeServerStream/NamedPipeClientStream 本身支持 Windows 和 Unix，当前适配采用 Byte 模式、异步 IO 和双端 CurrentUserOnly，没有 Windows ACL/PipeAccessRights 重载，因此不带 Windows 标注，也不复制 Linux/macOS 专用实现。Windows 使用系统命名管道；.NET 在 Unix 侧使用 Unix domain socket，CurrentUserOnly 在两端校验有效用户身份。Windows 的该选项还包含提权级别约束，不能将平台安全细节视为完全相同。
 
-Unix 不支持 Message 模式，本协议用 4 字节长度前缀自行分帧。ILocalTransport 是传输与协议的隔离边界，各 OS 工厂复用同一份 NamedPipeTransport；其他尚无支持的系统或宿主显式注入的缺失传输使用专门的缺失能力错误。Linux/macOS 的用户身份、私有存储和密钥保护适配仍待实现。
+Unix 不支持 Message 模式，本协议用 4 字节长度前缀自行分帧。ILocalTransport 是传输与协议的隔离边界，各 OS 工厂复用同一份 NamedPipeTransport；其他尚无支持的系统或宿主显式注入的缺失传输使用专门的缺失能力错误。Linux 只通过可选的位置策略把绝对路径作为管道名传给 .NET（.NET 在 Unix 上将绝对管道名直接用作 socket 路径），没有另写 socket 传输；规则见 [linux.md 第 5 节](linux.md#5-本地-socket-位置)。macOS 的用户身份、私有存储和密钥保护适配仍待实现。
 
 依据：[.NET Unix NamedPipe 服务端实现](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.IO.Pipes/src/System/IO/Pipes/NamedPipeServerStream.Unix.cs)、[客户端实现](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.IO.Pipes/src/System/IO/Pipes/NamedPipeClientStream.Unix.cs)与 [PipeOptions 文档](https://learn.microsoft.com/en-us/dotnet/api/system.io.pipes.pipeoptions?view=net-10.0)。
 
@@ -66,11 +66,11 @@ Unix 后台启动使用 /usr/bin/nohup 和 /bin/sh；固定 shell 程序只有 `
 
 IComponentHost.PrepareCopiedFile 在复制每个组件文件后调用。Windows 不调整 ACL 或文件模式；Unix 保留源文件普通权限位，去掉 setuid/setgid/sticky，给 brokerctl apphost 补 owner execute，避免复制后无法探测/启动。私有 home 的用户隔离仍由 IPrivateFileSystem 保证，执行位处理不替代目录权限实现。
 
-CurrentProcess/IsProcessAlive/TerminateVerified 的 PID 与创建时间约束保持不变，终止前还需按本平台路径策略匹配已登记 EXE。启动与子进程收尾是共享实现；平台 profile 本身不改变租约、generation、排空、重启预算或安装日志事务。当前仅在 Windows 执行了真实生命周期验收；Linux/macOS 的布局/参数策略已测试，真实启动、信号、退出和模式行为仍需对应主机运行。
+CurrentProcess/IsProcessAlive/TerminateVerified 的 PID 与创建时间约束保持不变，终止前还需按本平台路径策略匹配已登记 EXE。启动与子进程收尾是共享实现；平台 profile 本身不改变租约、generation、排空、重启预算或安装日志事务。Windows 与 Linux x64 已执行真实生命周期验收（Linux 进程身份使用 `/proc/<pid>/stat` 的内核启动时间，见 [linux.md 第 6 节](linux.md#6-进程身份)）；macOS 的布局/参数策略已测试，真实启动、信号、退出和模式行为仍需对应主机运行。
 
 ### 缺失能力的错误语义
 
-工厂按已实现的能力逐项组合，Linux/macOS 使用共享命名管道与组件宿主，并将尚缺的用户身份/私有存储/密钥保护连接到 UnavailablePlatform；不在选择时抛出全局 Windows-only 错误。只有调用缺失能力才抛出 `PlatformFeatureUnavailableException(feature, platform)`；feature 取 `user-identity`、`private-file-system`、`secret-protection`、`local-transport` 或 `component-host`。CLI 返回以下结构至 stderr，并以 1 退出：
+工厂按已实现的能力逐项组合：Windows 与 Linux 为完整组合；macOS 使用共享命名管道与组件宿主，并将尚缺的用户身份/私有存储/密钥保护连接到 UnavailablePlatform；不在选择时抛出全局 Windows-only 错误。只有调用缺失能力才抛出 `PlatformFeatureUnavailableException(feature, platform)`；feature 取 `user-identity`、`private-file-system`、`secret-protection`、`local-transport` 或 `component-host`。CLI 返回以下结构至 stderr，并以 1 退出：
 
 ```json
 {
@@ -81,9 +81,9 @@ CurrentProcess/IsProcessAlive/TerminateVerified 的 PID 与创建时间约束保
 }
 ```
 
-该示例使用尚待实现能力的 Linux 平台值。协议错误仍只返回稳定 error 字符串 `platform-feature-unavailable`，保持 v1 DTO/schema；库调用方可读取异常的 Feature/Platform。缺失实现不会被当成 LOCKED、未安装、安装损坏或网络暂时断开来自动恢复，也不会回退明文密钥、宽权限目录或未认证传输。协议、JCS、迁移包、schema 生成与 CLI help 不需要解析这些能力，因此可以独立使用。Windows x64 的两个发布/验收脚本是特定产物的工作流，脚本入口可以明确拒绝其他宿主；这不影响中立库/CLI 命令。
+该示例使用尚待实现能力的平台值（当前为 macOS 或宿主显式注入的缺失能力）。Linux 上 Secret Service 不可用属于运行环境问题，返回 `secret-service-unavailable` 等 `secret-service-*` 错误码并附固定说明。协议错误仍只返回稳定 error 字符串 `platform-feature-unavailable`，保持 v1 DTO/schema；库调用方可读取异常的 Feature/Platform。缺失实现不会被当成 LOCKED、未安装、安装损坏或网络暂时断开来自动恢复，也不会回退明文密钥、宽权限目录或未认证传输。协议、JCS、迁移包、schema 生成与 CLI help 不需要解析这些能力，因此可以独立使用。Windows x64 的两个发布/验收脚本是特定产物的工作流，脚本入口可以明确拒绝其他宿主；这不影响中立库/CLI 命令。
 
-当前工厂只提供 Windows 的完整生产组合；未来平台可逐项实现接口并在工厂组合。接口实现属于可信执行代码，测试替身仅位于 test/，不被当作生产安全实现。`PlatformTests` 使用不同用户身份、不同密钥槽后缀及测试保护器，实际运行初始化、租约提交和重开读取，证明业务层不依赖 SID、DPAPI、管道或组件宿主。
+当前工厂提供 Windows 与 Linux（桌面）的完整生产组合；未来平台可逐项实现接口并在工厂组合。接口实现属于可信执行代码，测试替身仅位于 test/，不被当作生产安全实现。`PlatformTests` 使用不同用户身份、不同密钥槽后缀及测试保护器，实际运行初始化、租约提交和重开读取，证明业务层不依赖 SID、DPAPI、管道或组件宿主。
 
 ### 兼容现有 Windows 数据
 

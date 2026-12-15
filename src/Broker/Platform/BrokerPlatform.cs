@@ -15,8 +15,11 @@ public sealed record BrokerPlatform(IUserIdentity Identity, IPrivateFileSystem F
     if (OperatingSystem.IsWindows())
       return new(new WindowsUserIdentity(), new WindowsPrivateFileSystem(), new WindowsSecretProtector(),
         new NamedPipeTransport(), new ComponentHost(ComponentHostProfile.ForRuntime(RuntimeInformation.RuntimeIdentifier)));
-    if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-      return Unavailable(OperatingSystem.IsLinux() ? "linux" : "macos") with
+    if (OperatingSystem.IsLinux())
+      return new(new LinuxUserIdentity(), new LinuxPrivateFileSystem(), LinuxSecretProtection.Select(),
+        new NamedPipeTransport(LinuxPipeLocation.Resolve), new ComponentHost(ComponentHostProfile.ForRuntime(RuntimeInformation.RuntimeIdentifier)));
+    if (OperatingSystem.IsMacOS())
+      return Unavailable("macos") with
       {
         Transport = new NamedPipeTransport(),
         Components = new ComponentHost(ComponentHostProfile.ForRuntime(RuntimeInformation.RuntimeIdentifier))

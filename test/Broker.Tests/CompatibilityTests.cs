@@ -9,7 +9,7 @@ namespace Broker.Tests;
 
 public sealed class CompatibilityTests
 {
-  [WindowsFact]
+  [AdapterFact]
   public async Task IndependentManagementConnectionsDoNotReleaseAnotherControllersSession()
   {
     using var f = new Fixture();
@@ -90,7 +90,7 @@ public sealed class CompatibilityTests
     Assert.Equal(expected, PipeProtocol.AuthMessage(greeting, hello, "client"));
   }
 
-  [WindowsTheory]
+  [AdapterTheory]
   [InlineData("3.125")]
   [InlineData("4")]
   public async Task ServiceRejectsIncompatibleClientsBeforeCreatingSession(string apiRevision)
@@ -116,7 +116,7 @@ public sealed class CompatibilityTests
     finally { await cancel.CancelAsync(); await serving; }
   }
 
-  [WindowsTheory]
+  [AdapterTheory]
   [InlineData("1")]
   [InlineData("1.5")]
   [InlineData("2")]
@@ -144,7 +144,7 @@ public sealed class CompatibilityTests
     finally { await cancel.CancelAsync(); await serving; }
   }
 
-  [WindowsTheory]
+  [AdapterTheory]
   [InlineData("0.1.0", "3.1")]
   [InlineData("0.1.0-alpha.1+test.build", "3.125")]
   [InlineData("99.0.0+future", "9007199254740993")]
@@ -170,7 +170,7 @@ public sealed class CompatibilityTests
     Assert.True((await business).GetProperty("accepted").GetBoolean());
   }
 
-  [WindowsFact]
+  [AdapterFact]
   public async Task NewerComponentWithInsufficientDecimalApiIsRejectedBeforeAuthentication()
   {
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -183,7 +183,7 @@ public sealed class CompatibilityTests
     Assert.Equal(0, await pipe.ReadAsync(new byte[1], cancel.Token));
   }
 
-  [WindowsFact]
+  [AdapterFact]
   public async Task OrdinaryClientRejectsLegacyGreetingWithoutSendingAuthenticationOrBusinessRequest()
   {
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -198,7 +198,7 @@ public sealed class CompatibilityTests
     Assert.Equal("management-required", (await Assert.ThrowsAsync<BrokerException>(() => BrokerClient.Connect(vaultId, "client", "test", new byte[32], allowLegacyLifecycle: true))).Code);
   }
 
-  [WindowsFact]
+  [AdapterFact]
   public async Task LifecycleWhiteListIsIndependentOfComponentRelease()
   {
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -233,7 +233,7 @@ public sealed class CompatibilityTests
     }
   }
 
-  [WindowsFact]
+  [AdapterFact]
   public async Task LegacyManagementConnectionAuthenticatesButOnlyAllowsLifecycleMethods()
   {
     using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));

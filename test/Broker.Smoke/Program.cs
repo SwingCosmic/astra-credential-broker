@@ -13,6 +13,9 @@ if (args.Length == 5 && args[0] == "--crash-install")
 }
 
 var results = new List<string>();
+// Platform-specific names: brokerctl.exe/.dpapi on Windows, brokerctl/.sskey on Linux.
+var Executable = BrokerPlatform.Current.Components.ExecutableName;
+var KeyExtension = BrokerPlatform.Current.Secrets.FileExtension;
 ComponentManager? manager = null;
 string? root = null;
 var clients = new List<BrokerClient>();
@@ -23,7 +26,7 @@ try
   root = BrokerPlatform.Current.Files.CreatePrivateDirectory(args[3]);
   manager = new ComponentManager(Path.Combine(root, "service-home"));
   var data = Path.Combine(root, "vault-data");
-  var info = Protocol.Decode<ComponentProbe>(Protocol.Parse(Encoding.UTF8.GetBytes(await ComponentManager.Run(Path.Combine(publish, "brokerctl.exe"), ["component-info"]))));
+  var info = Protocol.Decode<ComponentProbe>(Protocol.Parse(Encoding.UTF8.GetBytes(await ComponentManager.Run(Path.Combine(publish, Executable), ["component-info"]))));
   Check(info.RuntimeDirectory == publish && info.SqliteReady, "bundled-runtime-and-sqlite");
   Check(manager.CheckInstallation().InstallState == "not-installed", "initial-not-installed");
   var installation = await manager.InstallLocal(publish);
@@ -91,7 +94,7 @@ try
   var oldEndpoint = ComponentManager.Read<RuntimeEndpoint>(Path.Combine(data, "runtime", "endpoint.json"));
   using (var crashed = Process.GetProcessById(oldEndpoint.Pid))
   {
-    Check(crashed.StartTime.ToUniversalTime().Ticks == oldEndpoint.ProcessStartTime, "verified-crash-target-identity");
+    Check(BrokerPlatform.Current.Components.IsProcessAlive(oldEndpoint), "verified-crash-target-identity");
     crashed.Kill();
     await crashed.WaitForExitAsync();
   }
@@ -112,7 +115,7 @@ try
   await clients[0].DisposeAsync(); clients.Clear();
   await manager.Stop(vault);
   var version = ComponentManager.Read<VersionManifest>(Path.Combine(data, "versions", exported.StorageVersion, "version.json"));
-  File.Delete(Path.Combine(manager.KeysRoot, vault.VaultId + "." + version.KeyId + ".dpapi"));
+  File.Delete(Path.Combine(manager.KeysRoot, vault.VaultId + "." + version.KeyId + KeyExtension));
   var locked = await manager.EnsureRunning(data);
   Check(locked.ServiceStatusValue == "LOCKED", "missing-service-key-is-locked");
   await using (var admin = await manager.Management(vault))
@@ -148,29 +151,29 @@ try
   Check((await manager.TryStatus(vault))?.Generation != beforeRecovery?.Generation, "explicit-force-recovery-confirms-old-processes-exit");
   await manager.Uninstall();
   Check(manager.CheckInstallation().InstallState == "not-installed" && File.Exists(Path.Combine(data, "control.db")) &&
-    Directory.GetFiles(manager.KeysRoot, "*.dpapi").Length > 0, "uninstall-preserves-vault-keys-and-bindings");
+    Directory.GetFiles(manager.KeysRoot, "*" + KeyExtension).Length > 0, "uninstall-preserves-vault-keys-and-bindings");
   await manager.InstallLocal(publish);
-  await ComponentManager.Run(Path.Combine(publish, "brokerctl.exe"), ["ensure-running", "--home", manager.Home, "--vault", data]);
+  await ComponentManager.Run(Path.Combine(publish, Executable), ["ensure-running", "--home", manager.Home, "--vault", data]);
   Check(await manager.TryStatus(vault) is not null, "service-survives-launching-controller-exit");
   clients.Add(await Connect(1));
   var handoffReceipt = await clients[0].Call("getOperation", new OperationRequest("ready-1"));
   Check(handoffReceipt.GetProperty("state").GetString() == "prepared", "reinstall-restores-control-receipts");
   await clients[0].Call("disconnect", new { }); await clients[0].DisposeAsync(); clients.Clear();
-  var cliFile = Path.Combine(root, "cli-private", "access.dpapi");
+  var cliFile = Path.Combine(root, "cli-private", "access" + KeyExtension);
   var grantOutput = await InvokeCli("grant", new RegisterClient("cli-client", ["read", "describe"], ["usage-record"]), ["--out", cliFile]);
   var accessBytes = BrokerPlatform.Current.Secrets.Unprotect(File.ReadAllBytes(cliFile), "cli-secret:" + vault.VaultId);
   var access = Protocol.Parse(accessBytes);
   Check(!grantOutput.Contains(access.GetProperty("accessToken").GetString()!, StringComparison.Ordinal), "cli-grant-protects-access-material");
   CryptographicOperations.ZeroMemory(accessBytes);
-  var responseFile = Path.Combine(root, "cli-private", "read-response.dpapi");
+  var responseFile = Path.Combine(root, "cli-private", "read-response" + KeyExtension);
   var readOutput = await InvokeCli("rpc", new { method = "getCredential", @params = new IdRequest("usage-record") },
     ["--client-file", cliFile, "--instance", "cli-instance", "--response-file", responseFile]);
   var readBytes = BrokerPlatform.Current.Secrets.Unprotect(File.ReadAllBytes(responseFile), "cli-secret:" + vault.VaultId);
-  Check(Protocol.Decode<Credential>(Protocol.Parse(readBytes)).Payload == Payload("C3") && !readOutput.Contains(Payload("C3"), StringComparison.Ordinal), "cli-read-writes-only-explicit-dpapi-response");
+  Check(Protocol.Decode<Credential>(Protocol.Parse(readBytes)).Payload == Payload("C3") && !readOutput.Contains(Payload("C3"), StringComparison.Ordinal), "cli-read-writes-only-explicit-protected-response");
   CryptographicOperations.ZeroMemory(readBytes);
   await manager.Stop(vault);
   var active = manager.ValidateInstallation();
-  var start = new ProcessStartInfo(Path.Combine(active.Directory, "brokerctl.exe")) { UseShellExecute = false, CreateNoWindow = true };
+  var start = new ProcessStartInfo(Path.Combine(active.Directory, Executable)) { UseShellExecute = false, CreateNoWindow = true };
   foreach (var arg in new[] { "serve", "--home", manager.Home, "--vault", data }) start.ArgumentList.Add(arg);
   using (var foreground = Process.Start(start)!)
   {
@@ -226,7 +229,7 @@ try
   async Task<BrokerClient> Connect(int index) => await BrokerClient.Connect(vault.VaultId, grants[index].ClientId, "instance-" + index, Crypto.Unb64(grants[index].AccessToken));
   async Task<string> InvokeCli(string command, object input, string[] options)
   {
-    var launch = new ProcessStartInfo(Path.Combine(publish, "brokerctl.exe"))
+    var launch = new ProcessStartInfo(Path.Combine(publish, Executable))
     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
     foreach (var arg in new[] { command, "--home", manager.Home, "--vault", data }.Concat(options)) launch.ArgumentList.Add(arg);
     using var child = Process.Start(launch)!;

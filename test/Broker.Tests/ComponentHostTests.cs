@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Astra.Credentials;
 using Xunit;
 
@@ -113,6 +114,98 @@ public sealed class ComponentHostTests
       Assert.True(File.GetUnixFileMode(target).HasFlag(UnixFileMode.UserExecute));
     }
     finally { Directory.Delete(root, true); }
+  }
+}
+
+public sealed class LinuxProcessIdentityTests
+{
+  [LinuxFact]
+  public async Task LinuxStartTimeIsStableAcrossProcessesAndRejectsReusedPid()
+  {
+    var host = new ComponentHost(ComponentHostProfile.ForRuntime("linux-x64"));
+    using var child = Process.Start(new ProcessStartInfo("/bin/sleep", "30") { UseShellExecute = false })!;
+    try
+    {
+      var token = ComponentHost.LinuxStartTime(child.Id);
+      // Another process (here /bin/cat reading /proc) must derive exactly the same token.
+      using var reader = Process.Start(new ProcessStartInfo("/bin/cat", "/proc/" + child.Id + "/stat") { UseShellExecute = false, RedirectStandardOutput = true })!;
+      var text = await reader.StandardOutput.ReadToEndAsync();
+      Assert.Equal(token.ToString(System.Globalization.CultureInfo.InvariantCulture), text[(text.LastIndexOf(')') + 2)..].Split(' ')[19]);
+      var endpoint = new RuntimeEndpoint(child.Id, token, "", "", "");
+      Assert.True(host.IsProcessAlive(endpoint));
+      Assert.False(host.IsProcessAlive(endpoint with { ProcessStartTime = token + 1 }));
+    }
+    finally { child.Kill(); await child.WaitForExitAsync(); }
+    Assert.False(host.IsProcessAlive(new RuntimeEndpoint(child.Id, 0, "", "", "")));
+  }
+
+  private static ComponentHost LinuxHost() => new(ComponentHostProfile.ForRuntime("linux-x64"));
+
+  // A private copy of sleep gives the target a unique, known executable path.
+  [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+  private static (string Directory, string Executable) CopyOfSleep()
+  {
+    var dir = Directory.CreateTempSubdirectory("acb-term").FullName;
+    var exe = Path.Combine(dir, "target-sleep");
+    File.Copy("/bin/sleep", exe);
+    File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    return (dir, (Directory.ResolveLinkTarget(dir, true)?.FullName ?? dir) + "/target-sleep");
+  }
+
+  [LinuxFact]
+  [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+  public async Task TerminateVerifiedKillsOnlyTheProcessWhoseIdentityIsProven()
+  {
+    var host = LinuxHost();
+    var (dir, expected) = CopyOfSleep();
+    using var child = Process.Start(new ProcessStartInfo(Path.Combine(dir, "target-sleep"), "60") { UseShellExecute = false })!;
+    try
+    {
+      var token = ComponentHost.LinuxStartTime(child.Id);
+      var endpoint = new RuntimeEndpoint(child.Id, token, "", "", "");
+      var wrongExecutable = await Assert.ThrowsAsync<BrokerException>(() => host.TerminateVerified(endpoint, expected + "-other"));
+      Assert.Equal("process-identity-mismatch", wrongExecutable.Code);
+      var wrongStart = await Assert.ThrowsAsync<BrokerException>(() => host.TerminateVerified(endpoint with { ProcessStartTime = token + 1 }, expected));
+      Assert.Equal("process-identity-mismatch", wrongStart.Code);
+      Assert.False(child.HasExited); // Neither failed proof may have killed it.
+      await host.TerminateVerified(endpoint, expected);
+      Assert.True(child.HasExited);
+    }
+    finally { if (!child.HasExited) child.Kill(); Directory.Delete(dir, true); }
+  }
+
+  [LinuxFact]
+  public async Task TerminateVerifiedTreatsVanishedTargetAsStopped()
+  {
+    // A reaped child whose pid no longer exists.
+    using var finished = Process.Start(new ProcessStartInfo("/bin/true") { UseShellExecute = false })!;
+    await finished.WaitForExitAsync();
+    await LinuxHost().TerminateVerified(new RuntimeEndpoint(finished.Id, 1, "", "", ""), "/does/not/matter");
+  }
+
+  [LinuxFact]
+  public async Task TerminateVerifiedTreatsExitedUnreapedZombieAsStopped()
+  {
+    var host = LinuxHost();
+    // Zombie: the grandchild dies while its parent (the exec'd sleep) never reaps it. This is the
+    // state a service is in right after honouring stop.request: /proc/<pid>/stat is still readable
+    // and still carries the start time, but /proc/<pid>/exe is already gone.
+    var info = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardOutput = true };
+    info.ArgumentList.Add("-c");
+    info.ArgumentList.Add("/bin/sleep 60 & echo $!; exec /bin/sleep 60");
+    using var parent = Process.Start(info)!;
+    try
+    {
+      var pid = int.Parse((await parent.StandardOutput.ReadLineAsync())!, System.Globalization.CultureInfo.InvariantCulture);
+      var endpoint = new RuntimeEndpoint(pid, ComponentHost.LinuxStartTime(pid), "", "", "");
+      Assert.True(host.IsProcessAlive(endpoint));
+      using (var grandchild = Process.GetProcessById(pid)) grandchild.Kill();
+      for (var i = 0; i < 200 && ComponentHost.LinuxStat(pid).State != 'Z'; i++) await Task.Delay(10);
+      Assert.Equal('Z', ComponentHost.LinuxStat(pid).State);
+      Assert.False(host.IsProcessAlive(endpoint));
+      await host.TerminateVerified(endpoint, "/does/not/matter");
+    }
+    finally { parent.Kill(); await parent.WaitForExitAsync(); }
   }
 }
 

@@ -6,7 +6,7 @@ namespace Broker.Tests;
 
 public sealed class StoreTests
 {
-  [WindowsFact]
+  [AdapterFact]
   public async Task UniqueIdentityIsAtomicAcrossClientsAndReleasedByCommittedDeletion()
   {
     using var f = new Fixture(empty: true);
@@ -24,7 +24,7 @@ public sealed class StoreTests
     var next = requests[1 - winner];
     Assert.Equal(next.request.CredentialId, f.Store.Create(next.actor, next.request).Description.CredentialId);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void CancelQueuedIsOwnedIdempotentAndCannotReleaseGrantedOrSuccessorLease()
   {
     using var f = new Fixture();
@@ -40,7 +40,7 @@ public sealed class StoreTests
     Assert.Equal("cancelled", f.Store.CancelQueued(Fixture.B, "waiting").Status);
     Assert.Equal(successor, f.Store.GetOperation(Fixture.B, "next"));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void PendingPollStillExpiresLeasesAndFencesLateCommitBeforeBecomingReadOnly()
   {
     using var f = new Fixture();
@@ -55,7 +55,7 @@ public sealed class StoreTests
     Assert.Equal("lease-expired", Assert.Throws<BrokerException>(() =>
       f.Store.Commit(Fixture.A, new(Fixture.Lease(operation), Fixture.Payload("late")))).Code);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void MetadataPagesStayWithinWireBudgetWithoutDroppingMatchingRecords()
   {
     using var f = new Fixture();
@@ -69,7 +69,7 @@ public sealed class StoreTests
     Assert.Null(second.NextCursor);
     Assert.Equal(31, first.Items.Concat(second.Items).Select(i => i.CredentialId).Distinct(StringComparer.Ordinal).Count());
   }
-  [WindowsFact]
+  [AdapterFact]
   public void OpaqueRecordsAreEncryptedAndDescriptionsContainNoPayload()
   {
     using var f = new Fixture();
@@ -89,7 +89,7 @@ public sealed class StoreTests
       Assert.DoesNotContain("vendor.extension", bytes);
     }
   }
-  [WindowsFact]
+  [AdapterFact]
   public void CreateAndCommitAttributionIsAuthenticatedAndReplayDoesNotWrite()
   {
     using var f = new Fixture();
@@ -107,7 +107,7 @@ public sealed class StoreTests
     Assert.Equal(2, f.Store.Events(Fixture.A, "0").Items.Length);
     Assert.Equal("operation-conflict", Assert.Throws<BrokerException>(() => f.Store.Commit(Fixture.B, commit with { Payload = Fixture.Payload("different") })).Code);
   }
-  [WindowsFact]
+  [AdapterFact]
   public async Task ConcurrentBeginOnlyGrantsOneAndQueueIsFair()
   {
     using var f = new Fixture();
@@ -122,7 +122,7 @@ public sealed class StoreTests
     Assert.InRange(attempts.Count(r => r!.Status == "granted"), 0, 1);
     Assert.All(attempts, r => Assert.Contains(r!.Status, new[] { "queued", "granted" }));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void FailedReleaseIsImmediateIdempotentAndCannotReleaseSuccessor()
   {
     using var f = new Fixture();
@@ -137,7 +137,7 @@ public sealed class StoreTests
     Assert.Equal("granted", f.Store.GetOperation(Fixture.B, "next").Status);
     Assert.Equal("1", f.Store.Get(Fixture.A, "credential-1").Description.Revision);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void ExpirationFencesLateCommitEvenWhenRevisionUnchanged()
   {
     using var f = new Fixture();
@@ -153,7 +153,7 @@ public sealed class StoreTests
     Assert.Equal("expired", oldAbort.Status);
     Assert.Equal("granted", f.Store.GetOperation(Fixture.B, "next").Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void RenewalCannotExtendAbsoluteHoldOrReviveExpiredLease()
   {
     using var f = new Fixture();
@@ -170,7 +170,7 @@ public sealed class StoreTests
     Assert.Throws<BrokerException>(() => f.Store.Renew(Fixture.A, Fixture.Lease(operation)));
     Assert.Equal("expired", f.Store.GetOperation(Fixture.A, operation.OperationId).Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void RestartRetainsDeadlinesAndRequiresNewGeneration()
   {
     using var f = new Fixture();
@@ -187,7 +187,7 @@ public sealed class StoreTests
     f.Restart("generation-3");
     Assert.Equal("committed", f.Store.GetOperation(Fixture.A, first.OperationId).Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void ClockRollbackDuringRunDoesNotExtendLease()
   {
     using var f = new Fixture();
@@ -196,7 +196,7 @@ public sealed class StoreTests
     f.Time.Advance(30_000);
     Assert.Equal("expired", f.Store.GetOperation(Fixture.A, first.OperationId).Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void DifferentInstancesCannotReuseOperationAndDisconnectKeepsActiveLease()
   {
     using var f = new Fixture();
@@ -207,7 +207,7 @@ public sealed class StoreTests
     Assert.Throws<BrokerException>(() => f.Store.Renew(other, Fixture.Lease(first)));
     Assert.Throws<BrokerException>(() => f.Store.Begin(other, new("credential-1", "1", first.OperationId)));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void CoordinationFamilySerializesDifferentRecords()
   {
     using var f = new Fixture();
@@ -216,7 +216,7 @@ public sealed class StoreTests
     Assert.Equal("granted", f.Store.Begin(Fixture.A, new("family-1", "1", "first")).Status);
     Assert.Equal("queued", f.Store.Begin(Fixture.B, new("family-2", "1", "second")).Status);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void FilteringPaginationAndScopeAreIndependentFromSecretRead()
   {
     using var f = new Fixture();
@@ -233,7 +233,7 @@ public sealed class StoreTests
     Assert.Throws<BrokerException>(() => f.Store.Get(reader, "usage-1"));
     Assert.All(f.Store.Events(reader, "0").Items, item => Assert.Contains(item.CredentialId, new[] { "usage-1", "api-key" }));
   }
-  [WindowsFact]
+  [AdapterFact]
   public void MetadataPatchPreservesUnknownExtensionsAndIsAtomicWithEvents()
   {
     using var f = new Fixture();
@@ -254,7 +254,7 @@ public sealed class StoreTests
     Assert.Equal("kept", description.Metadata["third.party"]);
     Assert.Empty(f.Store.List(Fixture.A, new(MetadataEquals: new() { ["supportsUsage"] = "true" })).Items);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void C1ToC2ToC3IsMonotonicWithReplayableEvents()
   {
     using var f = new Fixture();
@@ -272,7 +272,7 @@ public sealed class StoreTests
     Assert.Equal(Fixture.Payload("C3"), stale.Credential!.Payload);
     Assert.Equal("3", stale.Credential.Description.Revision);
   }
-  [WindowsFact]
+  [AdapterFact]
   public void DeleteRequiresSeparatePermissionAndEmitsNoPayload()
   {
     using var f = new Fixture();

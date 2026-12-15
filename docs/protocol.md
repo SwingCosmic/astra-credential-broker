@@ -16,11 +16,11 @@ astra-credentials-v1-BASE64URL(SHA256(UTF8(ownerSid + ":" + vaultId)))
 
 三种版本职责分别定义：组件版本是 SemVer 字符串，供更新检查使用，支持 prerelease/build metadata，不参与能否工作的大小或精确匹配判断；协议版本是从 1 起的整数，只决定通信格式能否打通；API 版本（沿用字段名 `apiRevision`）是 decimal 功能级别，通常写整数，类似 API level，实际服务 API 必须满足客户端所需级别。三者独立演进。
 
-组件 `0.3.1` 使用协议 `1` 和 API `3.1`。双向共享需要 API 3 的 `publish`、`getSnapshotWatermark` 和 `updateClientGrant`。功能兼容按协议及 API 级别判断，组件 SemVer 用于更新检查及握手认证。
+组件 `0.3.2` 使用协议 `1` 和 API `3.1`。双向共享需要 API 3 的 `publish`、`getSnapshotWatermark` 和 `updateClientGrant`。功能兼容按协议及 API 级别判断，组件 SemVer 用于更新检查及握手认证。
 
 现有存储/迁移包格式是独立的数据读写边界，本轮保持 v1，不执行数据迁移，也不把它混入上述三种版本职责。
 
-1. server → client：`Greeting { protocolVersion:1, apiRevision:3.1, componentVersion:"0.3.1", vaultId, generation, nonce }`，nonce 为随机 32 字节 base64url。
+1. server → client：`Greeting { protocolVersion:1, apiRevision:3.1, componentVersion:"0.3.2", vaultId, generation, nonce }`，nonce 为随机 32 字节 base64url。
 2. client → server：`Hello { protocolVersion:1, apiRevision:3, clientId, instanceId, clientNonce, proof, management:false }`。clientNonce 同为随机 32 字节。apiRevision 表示本客户端所需 API，服务只要求非负精确 decimal 且 `client.apiRevision <= server.apiRevision`；API 2 客户端可连接 API 3 服务。缺字段由严格 DTO 拒绝，不等同于所需 0；不额外设客户端 API 最低下界。
 3. 双方使用 `verifier = SHA256(accessTokenBytes)`。client proof 为以下数组规范 JSON UTF-8 字节的 HMAC-SHA-256，编码 base64url：
 

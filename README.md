@@ -19,7 +19,7 @@ Astra Credential Broker 是主要为 [AstraConductor](https://github.com/SwingCo
 ## 它能做什么
 
 - **共享凭据**：集中保存认证信息，向获得授权的应用提供访问。
-- **加密存储**：凭据以密文保存在本机，Windows 版本使用当前系统用户的 DPAPI 保护存储密钥。
+- **加密存储**：凭据以密文保存在本机。Windows 版本使用当前系统用户的 DPAPI 保护存储密钥，Linux 版本使用桌面会话的 Secret Service（GNOME Keyring / KWallet 等）。
 - **协调更新**：为客户端分配更新许可，检查提交版本，避免旧结果覆盖新凭据。
 - **通知变更**：应用可以订阅凭据变化，断开后也能继续获取遗漏的事件。
 - **独立运行**：服务按需启动，空闲后退出；多个应用可以共同使用，关闭其中一个应用不会停止其他应用正在使用的服务。
@@ -30,9 +30,9 @@ Astra Credential Broker 是主要为 [AstraConductor](https://github.com/SwingCo
 
 项目目前面向应用开发者，通过命令行管理。应用需要接入协议才能使用共享凭据，安装服务本身不会自动接管现有应用的登录信息。
 
-当前完整运行和安装验收支持 **Windows x64**。Linux、macOS 已有共享的通信与进程管理实现，用户身份、私有目录权限和系统密钥保护仍待补齐。PolyQuota 和 GraphAgent Electron 已接入本地组件。独立发行工作流可生成带签名证明的 Release 草稿，客户端自动下载仍待接入。[发布与下载校验](docs/installation.md#github-release)
+当前完整运行和安装验收支持 **Windows x64** 与 **Linux x64/arm64 桌面环境**（需要 Secret Service，见 [Linux 文档](docs/linux.md)）。无桌面的 Linux 服务器暂不支持；macOS 已有共享的通信与进程管理实现，用户身份、私有目录权限和系统密钥保护仍待补齐。PolyQuota 和 GraphAgent Electron 已接入本地组件。独立发行工作流可生成带签名证明的 Release 草稿，客户端自动下载仍待接入。[发布与下载校验](docs/installation.md#github-release)
 
-组件 `0.3.1` 使用协议 `1`、API `3.1` 和存储格式 v1。任一获准客户端均可发布首个共享版本。发布后 broker 独立解锁，各端分别选择何时接入或退出。升级保留现有 vault、密钥、授权和版本。详细规则见[协议](./docs/protocol.md)与[安装/升级](./docs/installation.md)。
+组件 `0.3.2` 使用协议 `1`、API `3.1` 和存储格式 v1。任一获准客户端均可发布首个共享版本。发布后 broker 独立解锁，各端分别选择何时接入或退出。升级保留现有 vault、密钥、授权和版本。详细规则见[协议](./docs/protocol.md)与[安装/升级](./docs/installation.md)。
 
 ## 从源码试用
 
@@ -65,6 +65,26 @@ $vault = Join-Path $env:LOCALAPPDATA 'AstraCredentialBrokerData/v1'
 
 安装、重装、卸载和故障恢复的完整说明见[安装文档](docs/installation.md)。卸载运行组件会保留凭据数据和密钥。
 
+### Linux（桌面）
+
+在 Linux x64/arm64 上安装 .NET SDK **10.0.3xx**，确保桌面会话中有 Secret Service（GNOME Keyring、KWallet 或 KeePassXC），然后运行：
+
+```bash
+dotnet restore --locked-mode
+scripts/publish.sh
+
+publish=artifacts/publish/linux-x64     # arm64 主机为 linux-arm64
+ctl=$publish/brokerctl
+vault=${XDG_DATA_HOME:-$HOME/.local/share}/AstraCredentialBrokerData/v1
+
+$ctl install-local --source $publish
+$ctl register-vault --vault $vault
+$ctl ensure-running --vault $vault
+$ctl status --vault $vault
+```
+
+依赖、密钥保护与威胁模型、socket 位置、可选的 systemd 用户服务及无头环境的限制见 [docs/linux.md](docs/linux.md)。
+
 ## 开发与验证
 
 完成依赖还原后，可以运行：
@@ -74,6 +94,13 @@ dotnet build --no-restore
 dotnet test --no-restore
 dotnet format --verify-no-changes --no-restore
 ./scripts/verify-local.ps1
+```
+
+Linux 上依赖真实 Secret Service 的集成测试可以在隔离的一次性钥匙环中运行：
+
+```bash
+ASTRA_REQUIRE_SECRET_SERVICE=1 scripts/with-secret-service.sh dotnet test
+scripts/with-secret-service.sh scripts/verify-local.sh
 ```
 
 离线验收脚本使用发布后的独立组件，检查安装、授权、凭据更新、进程恢复、卸载和重装。所有凭据测试均使用虚构数据，结果及验证范围见[验收记录](docs/validation.md)。

@@ -43,8 +43,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  package-linux:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            rid: linux-x64
+          - runner: ubuntu-24.04-arm
+            rid: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Install D-Bus and gnome-keyring for Secret Service validation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - name: Publish self-contained component and smoke tool
+        run: scripts/publish.sh ${{ matrix.rid }}
+      - run: ASTRA_REQUIRE_SECRET_SERVICE=1 scripts/with-secret-service.sh dotnet test --configuration Release --no-restore
+      - name: Package and test the extracted archive
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          scripts/package-release.sh artifacts/publish/${{ matrix.rid }} artifacts/release "$RELEASE_TAG"
+          unpacked="$RUNNER_TEMP/unpacked-broker"
+          mkdir -p "$unpacked"
+          tar -xzf artifacts/release/*.tar.gz -C "$unpacked"
+          test -x "$unpacked/brokerctl"
+          scripts/with-secret-service.sh scripts/verify-local.sh "$unpacked" "" "$RUNNER_TEMP/broker-smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: broker-release-${{ matrix.rid }}
+          path: artifacts/release/
+          if-no-files-found: error
+          compression-level: 0
+
   draft:
-    needs: package
+    needs: [package, package-linux]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -55,14 +95,24 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ env.RELEASE_ARTIFACT }}
-          path: dist
+          pattern: broker-release-*
+          path: parts
+      - name: Merge per-platform archives and release manifests
+        shell: bash
+        run: |
+          mkdir dist
+          cp parts/*/*.zip parts/*/*.tar.gz dist/
+          # The Windows manifest stays the base document; every platform contributes its asset entry.
+          jq -s '.[0] + {assets: (map(.assets) | add | sort_by(.rid))}' \
+            "parts/$RELEASE_ARTIFACT/release.json" $(ls parts/*/release.json | grep -v "/$RELEASE_ARTIFACT/") > dist/release.json
+          jq -e '[.assets[].rid] == ["linux-arm64","linux-x64","win-x64"]' dist/release.json
       - name: Sign build provenance for the archive and release manifest
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/*.zip
+            dist/*.tar.gz
             dist/release.json
           create-storage-record: false
       - name: Verify provenance and create draft release
@@ -72,7 +122,7 @@ jobs:
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" dist/provenance.json
-          for asset in dist/*.zip dist/release.json; do
+          for asset in dist/*.zip dist/*.tar.gz dist/release.json; do
             gh attestation verify "$asset" --bundle dist/provenance.json \
               --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --deny-self-hosted-runners
@@ -80,6 +130,6 @@ jobs:
           version=$(jq -er .version dist/release.json)
           options=()
           if [[ "${version%%+*}" == *-* ]]; then options+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/release.json dist/provenance.json \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz dist/release.json dist/provenance.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
             --title "Astra Credential Broker $version" "${options[@]}"
